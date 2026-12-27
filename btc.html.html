@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC лонг и шорт</title>
+<style>
+body{margin:0;background:#131722;color:#d1d4dc;font:14px system-ui,sans-serif;padding:8px}
+select,button{background:#1e222d;color:#d1d4dc;border:1px solid #363a45;border-radius:4px;padding:7px;font:inherit}
+canvas{width:100%;display:block;touch-action:pan-y}#st{color:#f0b429;margin:6px 0}#tip{min-height:72px;white-space:pre-line}
+</style></head><body>
+<b>BTCUSDT Perp, Binance</b>
+<select id="tf"><option>5m</option><option>15m</option><option selected>1h</option><option>4h</option><option>1d</option></select>
+<button id="go">Обновить</button>
+<div id="st"></div><div id="tip"></div><canvas id="c"></canvas>
+<script>
+const $=id=>document.getElementById(id);
+let rows=[],sel=0,busy=false;
+async function get(path){
+  const r=await fetch('https://fapi.binance.com'+path,{signal:AbortSignal.timeout(15000)});
+  if(!r.ok) throw new Error('Binance ответил '+r.status);
+  return r.json();
+}
+async function load(){
+  if(busy) return; busy=true; $('st').textContent='Загрузка…';
+  try{
+    const tf=$('tf').value,q=`?symbol=BTCUSDT&period=${tf}&limit=120`;
+    const [k,all,top,oi]=await Promise.all([
+      get(`/fapi/v1/klines?symbol=BTCUSDT&interval=${tf}&limit=121`),
+      get('/futures/data/globalLongShortAccountRatio'+q),
+      get('/futures/data/topLongShortPositionRatio'+q),
+      get('/futures/data/openInterestHist'+q)]);
+    const step={'5m':3e5,'15m':9e5,'1h':36e5,'4h':144e5,'1d':864e5}[tf];
+    const by=(a,f)=>new Map(a.map(x=>[Math.floor(x.timestamp/step)*step,f(x)]));
+    const A=by(all,x=>x.longAccount*100),T=by(top,x=>x.longAccount*100),O=by(oi,x=>+x.sumOpenInterest);
+    rows=k.map(x=>({t:x[0],p:+x[4],a:A.get(x[0]),top:T.get(x[0]),oi:O.get(x[0])})).filter(r=>r.a!=null&&r.top!=null&&r.oi!=null);
+    if(!rows.length) throw new Error('Binance не вернул данных');
+    sel=rows.length-1; draw();
+    $('st').textContent='Обновлено '+new Date().toLocaleTimeString('ru');
+  }catch(e){$('st').textContent='Не загрузилось: '+e.message}
+  busy=false;
+}
+const PANELS=[['Цена, USDT','p',190],['Все счета: доля в лонге, %','a',110],['Топ-трейдеры: доля позиций в лонге, %','top',110],['Открытый интерес, BTC','oi',110]];
+function draw(){
+  if(!rows.length) return;
+  const c=$('c'),W=c.clientWidth,H=PANELS.reduce((s,p)=>s+p[2],0),d=devicePixelRatio||1;
+  c.width=W*d;c.height=H*d;c.style.height=H+'px';
+  const x=c.getContext('2d');x.scale(d,d);x.font='11px system-ui';
+  const X=i=>i/(rows.length-1||1)*(W-60);
+  let top=0;
+  for(const [name,key,h] of PANELS){
+    const v=rows.map(r=>r[key]),lo=Math.min(...v),hi=Math.max(...v),Y=n=>top+h-8-(n-lo)/(hi-lo||1)*(h-28);
+    x.fillStyle='#8a90a0';x.fillText(name,2,top+12);
+    x.fillText(Math.round(hi*10)/10,W-55,top+24);x.fillText(Math.round(lo*10)/10,W-55,top+h-6);
+    x.strokeStyle=key==='p'?'#d1d4dc':'#26a69a';x.beginPath();
+    v.forEach((n,i)=>i?x.lineTo(X(i),Y(n)):x.moveTo(X(i),Y(n)));x.stroke();
+    top+=h;x.fillStyle='#2a2e39';x.fillRect(0,top-1,W,1);
+  }
+  x.fillStyle='#777';x.fillRect(X(sel),0,1,H);
+  const r=rows[sel],f=n=>n.toFixed(1);
+  $('tip').textContent=`${new Date(r.t).toLocaleString('ru')}   цена ${r.p}
+Все счета: лонг ${f(r.a)}% / шорт ${f(100-r.a)}%
+Топ-позиции: лонг ${f(r.top)}% / шорт ${f(100-r.top)}%
+Открытый интерес: ${Math.round(r.oi)} BTC`;
+}
+$('c').onpointermove=$('c').onpointerdown=e=>{const b=$('c').getBoundingClientRect();sel=Math.max(0,Math.min(rows.length-1,Math.round((e.clientX-b.left)/(b.width-60)*(rows.length-1))));draw()};
+$('go').onclick=load;$('tf').onchange=load;addEventListener('resize',draw);
+setInterval(load,60000);load();
+</script></body></html>
